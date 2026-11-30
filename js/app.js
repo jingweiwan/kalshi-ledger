@@ -1,28 +1,49 @@
 // 合买账本 · 页面
-import { compute, stats, insights, BUCKETS, statement, estimateFee, needsConfirm, fillAmount, notional, avgFillPrice, toCSV, toUnits, SIDES, gameTitle, sideName, settlementLabel } from './ledger.js?v=mwvwfd2c';
-import { createStore } from './store.js?v=mwvwfd2c';
-import { PUBLIC_URL } from './config.js?v=mwvwfd2c';
-import { esc, money, signed, price, pct, tone, dt, day, when, full, localInput, parseMoney, qty, parseQty } from './format.js?v=mwvwfd2c';
-import { statementModel, statementText, drawStatement } from './statement-image.js?v=mwvwfd2c';
+import { compute, stats, insights, BUCKETS, statement, estimateFee, needsConfirm, fillAmount, notional, avgFillPrice, toCSV, toUnits, SIDES, gameTitle, sideName, settlementLabel } from './ledger.js?v=mx2mh2q0';
+import { createStore } from './store.js?v=mx2mh2q0';
+import { PUBLIC_URL } from './config.js?v=mx2mh2q0';
+import { esc, money, signed, price, pct, tone, dt, day, when, full, localInput, parseMoney, qty, parseQty } from './format.js?v=mx2mh2q0';
+import { statementModel, statementText, drawStatement } from './statement-image.js?v=mx2mh2q0';
 
 const $app = document.getElementById('app');
 const $tabbar = document.getElementById('tabbar');
 const $toast = document.getElementById('toast');
 const $sheet = document.getElementById('sheet');
+const $top = document.getElementById('totop');
 const $loading = document.getElementById('load-status');
 const $loadProgress = document.getElementById('load-progress');
 const $loadRetry = document.getElementById('load-retry');
 let loadingRun = 0;
 
-function showLoading(label, completed = null, total = 1) {
+function showLoading(label, completed = null, total = 1, { compact = false } = {}) {
+  const wasModal = $app.inert;
   $loading.hidden = false;
-  $loading.classList.toggle('compact', Boolean(S.r));
+  $loading.classList.toggle('compact', compact);
+  $app.inert = $tabbar.inert = $sheet.inert = $top.inert = !compact;
+  $loading.role = compact ? 'region' : 'dialog';
+  $loading.ariaModal = compact ? null : 'true';
   document.getElementById('load-label').textContent = label;
   $loadRetry.hidden = true;
   $loadProgress.hidden = false;
   $loadProgress.max = total;
   if (completed == null) $loadProgress.removeAttribute('value'); else $loadProgress.value = completed;
-  document.getElementById('load-detail').textContent = completed == null ? '正在连接，请稍候' : `已完成 ${completed} / ${total} 项`;
+  const detail = document.getElementById('load-detail');
+  detail.hidden = completed == null;
+  detail.textContent = completed == null ? '' : `已完成 ${completed} / ${total} 项`;
+  if (!compact && !wasModal && document.activeElement) $loading.focus({ preventScroll: true });
+}
+
+function hideLoading() {
+  $loading.hidden = true;
+  $app.inert = $tabbar.inert = $sheet.inert = $top.inert = false;
+}
+
+// 写入成功后由后续读取接管进度；写入失败时立即把操作权交回原页面。
+async function startWrite(label, write) {
+  loadingRun++;
+  showLoading(label);
+  try { return await write(); }
+  catch (err) { hideLoading(); throw err; }
 }
 
 const S = {
@@ -30,7 +51,7 @@ const S = {
   data: { games: [], events: [], statements: [] }, r: null,
   gameById: new Map(), eventById: new Map(),
   params: { id: null, q: new URLSearchParams() },
-  authMode: 'signin', after: null, lastHash: null, savedWrite: null, kalshiWrite: null,
+  authMode: 'signin', authSubmitting: false, after: null, lastHash: null, savedWrite: null, kalshiWrite: null,
   cur: (() => { try { return localStorage.getItem('kl.cur') === 'CNY' ? 'CNY' : 'USD'; } catch { return 'USD'; } })(),
 };
 
@@ -54,7 +75,7 @@ const av = (h, cls = '') => `<i class="av ${h === 'owner' ? 'me' : 'fr'} ${cls}"
 const isOwner = () => S.role === 'owner';
 
 // ───────────── 汇率 ─────────────
-// 约定汇率优先（两个人看到的一样），没有就用同步程序每小时更新的自动汇率
+// 约定汇率优先（两个人看到的一样），没有就用同步程序定时更新的自动汇率
 function fxRate() {
   if (L()?.fx_rate != null) return { rate: Number(L().fx_rate), kind: 'agreed' };
   const fx = S.data.fx;
@@ -131,14 +152,14 @@ function download(blob, name) {
 }
 
 // ───────────── 数据 ─────────────
-async function reload({ requireKalshi = false } = {}) {
+async function reload({ requireKalshi = false, compact = false } = {}) {
   const run = ++loadingRun;
   const ledgerId = S.ledger.id, userId = S.user?.id;
   const isCurrent = () => run === loadingRun && S.ledger?.id === ledgerId && S.user?.id === userId;
-  showLoading(S.r ? '正在更新账目' : '正在获取账目', 0, 6);
+  showLoading(S.r ? '正在更新账目' : '正在获取账目', 0, 6, { compact });
   try {
     const data = await S.store.load(ledgerId, ({ completed, total, pending }) => {
-      if (isCurrent()) showLoading(pending.length ? `正在获取${pending[0]}` : '正在整理账目', completed, total);
+      if (isCurrent()) showLoading(pending.length ? `正在获取${pending[0]}` : '正在整理账目', completed, total, { compact });
     }, { requireKalshi });
     if (!isCurrent()) return false;
     S.data = data;
@@ -149,7 +170,7 @@ async function reload({ requireKalshi = false } = {}) {
   } finally {
     if (run === loadingRun) {
       loadingRun++;
-      $loading.hidden = true;
+      hideLoading();
       if (S.kalshiWrite && !S.kalshiWrite.busy) showKalshiRetry(S.kalshiWrite);
     }
   }
@@ -159,16 +180,16 @@ async function enter() {
   S.savedWrite = null;
   S.kalshiWrite = null;
   S.ledger = null;
-  if (!S.user) { $loading.hidden = true; return render(); }
+  if (!S.user) { hideLoading(); return render(); }
   showLoading('正在读取账本信息');
   try { S.ledger = await S.store.myLedger(); }
-  catch (err) { $loading.hidden = true; throw err; }
+  catch (err) { hideLoading(); throw err; }
   if (S.ledger) {
     S.role = S.ledger.owner_id === S.user.id ? 'owner' : 'partner';
     await reload();
   }
-  $loading.hidden = true;
   render();
+  hideLoading();
 }
 
 // 写入一旦成功，后续失败只能重试读取，不能回到原表单重新写入。
@@ -182,10 +203,9 @@ async function refreshSavedWrite() {
   const saved = S.savedWrite;
   if (!saved || saved.busy) return false;
   saved.busy = true;
-  saved.error = null;
-  render();
   try {
     if (saved.ledger) {
+      showLoading('正在读取账本信息');
       const ledger = await S.store.myLedger();
       if (!ledger) throw new Error('未读取到账本，请重试');
       S.ledger = ledger;
@@ -202,20 +222,22 @@ async function refreshSavedWrite() {
     if (S.savedWrite === saved) {
       saved.busy = false;
       saved.error = err.message || String(err);
-      $loading.hidden = true;
+      hideLoading();
       render();
     }
     return false;
   }
 }
 
-function viewSavedWrite() {
+function viewSavedWriteError() {
   const saved = S.savedWrite;
-  return `<div class="auth">
-    <h1 class="h-t">${esc(saved.message)}</h1>
-    <p class="sub">${saved.busy ? '正在更新账目，请稍候' : '账目刷新未完成。操作已保存，无需再次提交。'}</p>
-    ${saved.error ? `<p class="err">${esc(saved.error)}</p>` : ''}
-    <button class="cta" type="button" data-act="refresh-saved" ${saved.busy ? 'disabled' : ''}>${saved.busy ? '正在刷新…' : '重新读取账目'}</button>
+  return `<div class="load-status saved-write-error">
+    <div class="load-card" role="dialog" aria-labelledby="saved-write-title">
+      <h1 id="saved-write-title" class="h-t">${esc(saved.message)}</h1>
+      <p class="sub">账目刷新未完成。操作已保存，无需再次提交。</p>
+      <p class="err">${esc(saved.error)}</p>
+      <button class="cta" type="button" data-act="refresh-saved">重新读取账目</button>
+    </div>
   </div>`;
 }
 
@@ -242,7 +264,7 @@ const ROUTES = {
 function render() {
   S.after = null;
   let html, tab = null;
-  if (S.savedWrite && S.user) html = viewSavedWrite();
+  if (S.savedWrite?.error && S.user) html = viewSavedWriteError();
   else if (!S.user) html = viewLogin();
   else if (!S.ledger) html = viewSetup();
   else {
@@ -963,7 +985,7 @@ function viewStatement() {
 async function ensureStatement() {
   const cur = currentStatement();
   if (cur.row) return cur;
-  const row = await S.store.createStatement(S.ledger.id, cur.st.balance, cur.st.uptoEventId);
+  const row = await startWrite('正在创建对账单', () => S.store.createStatement(S.ledger.id, cur.st.balance, cur.st.uptoEventId));
   if (!await finishWrite('对账单已创建')) return null;
   const st = statementFor(row);
   return { row, st };
@@ -992,7 +1014,7 @@ function fxSettings() {
   const agreed = L().fx_rate != null ? Number(L().fx_rate) : null;
   return `<div class="sec-t">汇率</div>
     <div class="kv"><span class="sub">自动汇率</span><b class="num">${auto ? `1 美元 = ${Number(auto.rate).toFixed(4)} 元` : '还没有'}</b></div>
-    <span class="sub">${auto ? `${esc(auto.source || '')} · ${dt(auto.updated_at)} 更新` : '设置好 Kalshi 自动同步后，每小时更新一次'}</span>
+    <span class="sub">${auto ? `${esc(auto.source || '')} · ${dt(auto.updated_at)} 更新` : '设置好 Kalshi 自动同步后，随同步更新'}</span>
     ${isOwner() ? `<form data-form="fx" class="form" novalidate>
       <label class="tk"><span>约定汇率</span><input class="tk-in num" name="rate" id="fx-rate" inputmode="decimal" placeholder="不填就用自动汇率" value="${agreed ?? ''}" autocomplete="off"></label>
       <p class="err" id="fx-err" hidden></p>
@@ -1008,7 +1030,7 @@ function kalshiSettings() {
   const status = ks
     ? `<div class="kv"><span class="sub">状态</span><b>${ks.last_run_at ? `${dt(ks.last_run_at)} 同步，新导入 ${ks.last_imported ?? 0} 条` : '已设置，还没同步过'}</b></div>
        <div class="kv"><span class="sub">从这天的成交开始导入</span><b class="num">${esc(ks.since)}</b></div>`
-    : '<p class="sub">每小时导入 NBA 胜负和串关成交，按官方赔付结算</p>';
+    : '<p class="sub">每 15 分钟同步 NBA 胜负和串关成交，按官方赔付结算</p>';
   const token = S.kxToken ? `<div class="token-box">
       <b>同步令牌（只显示这一次，关掉就看不到了）</b>
       <code class="tok">${esc(S.kxToken)}</code>
@@ -1017,7 +1039,7 @@ function kalshiSettings() {
         <li>打开 <a href="${REPO_URL}/settings/secrets/actions" target="_blank" rel="noopener">GitHub 仓库的 Secrets 设置</a>，点 <b>New repository secret</b>。</li>
         <li>Name 填 <code>KL_SYNC_TOKEN</code>，Secret 粘贴上面的令牌，保存。</li>
         <li>同样再加两个：<code>KALSHI_KEY_ID</code> 填 Kalshi 的 Key ID，<code>KALSHI_PRIVATE_KEY</code> 填私钥整段（只读权限就够）。</li>
-        <li>打开 <a href="${REPO_URL}/actions/workflows/kalshi-sync.yml" target="_blank" rel="noopener">Kalshi 同步</a>，点 <b>Run workflow</b> 先跑一次。以后每小时自动跑。</li>
+        <li>打开 <a href="${REPO_URL}/actions/workflows/kalshi-sync.yml" target="_blank" rel="noopener">Kalshi 同步</a>，点 <b>Run workflow</b> 先跑一次。以后每 15 分钟自动跑。</li>
       </ol></div>` : '';
   return `<div class="sec-t">Kalshi 自动同步</div>
     ${status}
@@ -1048,7 +1070,8 @@ async function updateKalshi(ids, label, message, write) {
   let completed = 0;
   try {
     for (const id of ids) {
-      showLoading(`正在${label} ${completed + 1}/${ids.length}`, completed, ids.length);
+      const grouped = ids.length > 1;
+      showLoading(grouped ? `正在${label} ${completed + 1}/${ids.length}` : `正在${label}成交`, grouped ? completed : null, ids.length);
       await write(ledgerId, id);
       if (S.kalshiWrite !== update) return;
       completed++;
@@ -1080,7 +1103,7 @@ async function refreshKalshi() {
 }
 
 function showKalshiRetry(update) {
-  showLoading(update.error ? '成交结果待核对，刷新未完成' : `${update.message}，刷新未完成`);
+  showLoading(update.error ? '成交结果待核对，刷新未完成' : `${update.message}，刷新未完成`, null, 1, { compact: true });
   $loadProgress.hidden = true;
   $loadRetry.hidden = false;
 }
@@ -1091,7 +1114,11 @@ const ACTIONS = {
   'kx-refresh': refreshKalshi,
   back() { if (history.length > 1) history.back(); else location.hash = '#/'; },
   'auth-mode'(el) { S.authMode = el.dataset.mode; render(); },
-  async signout() { await S.store.signOut(); S.user = null; await enter(); },
+  async signout() {
+    await startWrite('正在退出登录', () => S.store.signOut());
+    S.user = null;
+    await enter();
+  },
   async copy(el) { await copyText(el.dataset.text); toast('已复制'); },
   event(el) { openEvent(Number(el.dataset.id)); },
   async 'confirm-all'() {
@@ -1100,7 +1127,7 @@ const ACTIONS = {
     const ok = await ask({ title: `确认 ${pending.length} 条记录？`, body: '确认表示你看过这些记录，金额没问题。', ok: '确认' });
     if (!ok) return;
     const upto = Math.max(...pending.map((e) => e.id));
-    const n = await S.store.confirmEvents(S.ledger.id, upto);
+    const n = await startWrite('正在确认记录', () => S.store.confirmEvents(S.ledger.id, upto));
     await finishWrite(`已确认 ${n} 条`);
   },
   async settle(el) {
@@ -1114,7 +1141,7 @@ const ACTIONS = {
       ok: '确认结算',
     });
     if (!ok) return;
-    await S.store.addEvent({ ledger_id: S.ledger.id, kind: 'settle', game_id: g.id, winner });
+    await startWrite('正在结算', () => S.store.addEvent({ ledger_id: S.ledger.id, kind: 'settle', game_id: g.id, winner }));
     await finishWrite('已结算');
   },
   async void(el) {
@@ -1122,7 +1149,7 @@ const ACTIONS = {
     closeSheet();
     const reason = await ask({ title: `撤销 #${id}？`, body: '原记录会保留，加一条撤销记录，所有数字重新计算。', input: '原因（可不填），比如 价格记错了', ok: '撤销', danger: true });
     if (reason === null) return;
-    await S.store.addEvent({ ledger_id: S.ledger.id, kind: 'void', voids: id, note: reason || null });
+    await startWrite('正在撤销记录', () => S.store.addEvent({ ledger_id: S.ledger.id, kind: 'void', voids: id, note: reason || null }));
     await finishWrite(`已撤销 #${id}`);
   },
   csv() {
@@ -1167,7 +1194,7 @@ const ACTIONS = {
       ? { title: `${fullName('partner')}确认了 #${s.no}？`, body: `截至这张对账单的待确认记录都会标成「微信确认 #${s.no}」。`, ok: '他确认了' }
       : { title: `确认对账单 #${s.no}？`, body: '确认表示这张对账单上的金额没问题。', ok: '确认' });
     if (!ok) return;
-    await S.store.confirmStatement(s.id);
+    await startWrite('正在确认对账单', () => S.store.confirmStatement(s.id));
     await finishWrite('已确认');
   },
   'demo-role'(el) { S.store.setDemoRole(el.dataset.role); },
@@ -1177,7 +1204,7 @@ const ACTIONS = {
     render();
   },
   async 'fx-clear'() {
-    await S.store.setLedgerFx(S.ledger.id, null);
+    await startWrite('正在更新汇率', () => S.store.setLedgerFx(S.ledger.id, null));
     await finishWrite('已改回自动汇率', { ledger: true });
   },
   async 'kx-assign'(el) {
@@ -1201,7 +1228,7 @@ const ACTIONS = {
 
 document.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-act]');
-  if (!el) return;
+  if (!el || ($app.inert && el !== $loadRetry)) return;
   const fn = ACTIONS[el.dataset.act];
   if (!fn) return;
   ev.preventDefault();
@@ -1220,7 +1247,7 @@ const FORMS = {
   async fx(f) {
     const t = String(new FormData(f).get('rate') || '').trim();
     if (!/^\d{1,2}(\.\d{1,4})?$/.test(t) || Number(t) < 1 || Number(t) > 20) return showErr(f, 'fx-err', '汇率填 1 到 20 之间的数，最多 4 位小数，比如 7.2');
-    await S.store.setLedgerFx(S.ledger.id, Number(t));
+    await startWrite('正在保存汇率', () => S.store.setLedgerFx(S.ledger.id, Number(t)));
     await finishWrite('约定汇率已保存', { ledger: true });
   },
   async 'kx-token'(f) {
@@ -1231,47 +1258,63 @@ const FORMS = {
       if (!ok) return;
     }
     const { token, hash } = await newSyncToken();
-    await S.store.setKalshiSync(S.ledger.id, hash, since);
+    await startWrite('正在保存同步设置', () => S.store.setKalshiSync(S.ledger.id, hash, since));
     S.kxToken = token;
     await finishWrite('令牌生成好了，复制到 GitHub');
   },
   async auth(f) {
     const { email, password } = Object.fromEntries(new FormData(f));
-    if (!email || !password) return showErr(f, 'auth-err', '填上邮箱和密码');
-    if (S.authMode === 'signup') {
-      const { needsEmailConfirm } = await S.store.signUp(email.trim(), password);
-      if (needsEmailConfirm) return showErr(f, 'auth-err', '注册成功。去邮箱点确认链接，然后回来登录。');
-    } else {
-      await S.store.signIn(email.trim(), password);
+    if (!email?.trim() || !password) return showErr(f, 'auth-err', '填上邮箱和密码');
+    showErr(f, 'auth-err', '');
+    S.authSubmitting = true;
+    try {
+      if (S.authMode === 'signup') {
+        const { needsEmailConfirm } = await startWrite('正在注册', () => S.store.signUp(email.trim(), password));
+        if (needsEmailConfirm) {
+          hideLoading();
+          return showErr(f, 'auth-err', '注册成功。去邮箱点确认链接，然后回来登录。');
+        }
+      } else {
+        await startWrite('正在登录', () => S.store.signIn(email.trim(), password));
+      }
+      try {
+        S.user = await S.store.user();
+        await enter();
+      } catch (err) {
+        showOpenError(err, '已登录，暂时读不到账本');
+      }
+    } finally {
+      S.authSubmitting = false;
     }
-    S.user = await S.store.user();
-    await enter();
   },
   async create(f) {
     const name = new FormData(f).get('name').trim();
     if (!name) return showErr(f, 'setup-err', '填一下你的称呼');
-    S.ledger = await S.store.createLedger(name);
+    S.ledger = await startWrite('正在创建账本', () => S.store.createLedger(name));
     await finishWrite('账本已创建，可邀请朋友加入', { ledger: true });
   },
   async join(f) {
     const v = Object.fromEntries(new FormData(f));
     if (!v.code.trim() || !v.name.trim()) return showErr(f, 'setup-err', '填上邀请码和你的称呼');
-    S.ledger = await S.store.joinLedger(v.code.trim(), v.name.trim());
+    S.ledger = await startWrite('正在加入账本', () => S.store.joinLedger(v.code.trim(), v.name.trim()));
     await finishWrite('加入成功', { ledger: true });
   },
   async fill(f) {
     const v = readFill(f);
     if (v.errors.length) return showErr(f, 'f-err', v.errors.join('；'));
     showErr(f, 'f-err', '');
-    let gameId = v.game;
-    if (gameId === 'new') {
-      const g = await S.store.addGame({ ledger_id: S.ledger.id, team_a: v.teamA, team_b: v.teamB, starts_at: v.startsAt });
-      gameId = g.id;
-    }
-    await S.store.addEvent({
-      ledger_id: S.ledger.id, kind: 'fill', game_id: gameId, holder: v.holder, action: v.action, side: v.side,
-      contracts: v.contracts, price_cents: Number.isInteger(v.price) ? v.price : null, notional_cents: v.notional,
-      fee_cents: v.fee, occurred_at: v.at.toISOString(), note: v.note,
+    const gameId = await startWrite('正在保存成交', async () => {
+      let id = v.game;
+      if (id === 'new') {
+        const game = await S.store.addGame({ ledger_id: S.ledger.id, team_a: v.teamA, team_b: v.teamB, starts_at: v.startsAt });
+        id = game.id;
+      }
+      await S.store.addEvent({
+        ledger_id: S.ledger.id, kind: 'fill', game_id: id, holder: v.holder, action: v.action, side: v.side,
+        contracts: v.contracts, price_cents: Number.isInteger(v.price) ? v.price : null, notional_cents: v.notional,
+        fee_cents: v.fee, occurred_at: v.at.toISOString(), note: v.note,
+      });
+      return id;
     });
     await finishWrite('已保存', { hash: `#/game/${encodeURIComponent(gameId)}` });
   },
@@ -1281,10 +1324,10 @@ const FORMS = {
     const at = v.at ? new Date(v.at) : null;
     if (!(amt > 0)) return showErr(f, 't-err', '金额格式不对，比如 200 或 191.97');
     if (!at || Number.isNaN(at.getTime())) return showErr(f, 't-err', '填一下时间');
-    await S.store.addEvent({
+    await startWrite('正在保存转账', () => S.store.addEvent({
       ledger_id: S.ledger.id, kind: 'transfer', direction: v.direction, amount_cents: amt, method: v.method,
       occurred_at: at.toISOString(), note: (v.note || '').trim() || null,
-    });
+    }));
     await finishWrite('已保存', { hash: '#/' });
   },
 };
@@ -1293,7 +1336,7 @@ document.addEventListener('submit', async (ev) => {
   const f = ev.target.closest('form[data-form]');
   if (!f) return;
   ev.preventDefault();
-  if (S.savedWrite || f.dataset.submitting) return;
+  if ($app.inert || S.savedWrite || f.dataset.submitting) return;
   f.dataset.submitting = '1';
   const btn = f.querySelector('[type="submit"]');
   if (btn) btn.disabled = true;
@@ -1320,7 +1363,6 @@ for (const type of ['input', 'change']) {
 // ───────────── 启动 ─────────────
 window.addEventListener('hashchange', () => { closeSheet(); render(); });
 
-const $top = document.getElementById('totop');
 const toTop = () => window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 window.addEventListener('scroll', () => { $top.hidden = window.scrollY < 400; }, { passive: true });
 $top.addEventListener('click', toTop);
@@ -1330,10 +1372,10 @@ $tabbar.addEventListener('click', (e) => {
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$sheet.hidden) closeSheet(); });
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden || !S.ledger || S.savedWrite || S.kalshiWrite) return;
+  if (document.hidden || $app.inert || !S.ledger || S.savedWrite || S.kalshiWrite) return;
   const tag = document.activeElement?.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return; // 别打断正在填的表单
-  try { if (await reload()) render(); } catch (err) { if (!S.kalshiWrite) toast(`更新未完成，当前账目已保留：${err.message}`, true); }
+  try { if (await reload({ compact: true })) render(); } catch (err) { if (!S.kalshiWrite) toast(`更新未完成，当前账目已保留：${err.message}`, true); }
 });
 
 // 从 github.io 打开时，如果国内用的新网址能访问，就跳过去（打不开就留在这里）
@@ -1349,6 +1391,13 @@ async function moveToPublicUrl() {
   }
 }
 
+function showOpenError(err, title = '暂时读不到账本') {
+  hideLoading();
+  console.error(err);
+  $tabbar.hidden = true;
+  $app.innerHTML = `<div class="auth"><h1 class="h-t">${title}</h1><p class="sub">${esc(err.message || String(err))}</p><button class="cta" type="button" onclick="location.reload()">重试</button></div>`;
+}
+
 async function boot() {
   moveToPublicUrl();
   try {
@@ -1356,15 +1405,13 @@ async function boot() {
     showLoading('正在确认登录状态');
     S.user = await S.store.user();
     S.store.onAuth(async (u) => {
-      if ((u?.id ?? null) === (S.user?.id ?? null)) return;
+      if (S.authSubmitting || (u?.id ?? null) === (S.user?.id ?? null)) return;
       S.user = u;
-      try { await enter(); } catch (err) { toast(err.message, true); }
+      try { await enter(); } catch (err) { showOpenError(err); }
     });
     await enter();
   } catch (err) {
-    $loading.hidden = true;
-    console.error(err);
-    $app.innerHTML = `<div class="auth"><h1 class="h-t">打不开</h1><p class="sub">${esc(err.message || String(err))}</p><button class="cta" type="button" onclick="location.reload()">重试</button></div>`;
+    showOpenError(err);
   }
 }
 boot();

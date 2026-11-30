@@ -1,5 +1,5 @@
 // 合买账本 · Kalshi 同步
-// 由 GitHub Actions 每小时运行一次（.github/workflows/kalshi-sync.yml）。
+// 由 GitHub Actions 每 15 分钟运行一次（.github/workflows/kalshi-sync.yml）。
 //
 // 需要的环境变量（放在 GitHub 仓库的 Secrets 里）：
 //   KALSHI_KEY_ID        Kalshi API key 的 Key ID
@@ -170,7 +170,7 @@ export async function run({ get, call, log = console.log, token, rate = fetchRat
 if (import.meta.url === `file://${process.argv[1]}`) {
   const names = ['KALSHI_KEY_ID', 'KALSHI_PRIVATE_KEY', 'KL_SYNC_TOKEN'];
   if (names.every((n) => !process.env[n])) {
-    // 还没设置的时候每小时报错会一直发失败邮件，所以直接跳过
+    // 还没设置时直接跳过，避免定时任务反复发送失败邮件。
     console.log('还没设置 Kalshi 同步（GitHub Secrets 里没有 KALSHI_KEY_ID / KALSHI_PRIVATE_KEY / KL_SYNC_TOKEN），跳过');
     process.exit(0);
   }

@@ -265,14 +265,21 @@ b, strong { font-weight: 500; }
 @media (hover: hover) { .li:hover, .kx-b:hover, .chip-btn:hover { background: var(--fill); } }
 @media (max-width: 359px) { #app { padding-left: 16px; padding-right: 16px; } .overview-card { padding: 16px; } .hdr-r { gap: 4px; } .chip-btn { padding: 8px; } .brand-label { font-size: 14px; } .li { gap: 8px; } .list { padding: 0 12px; } }
 
-/* 真实请求进度；背景更新时保留页面内容。 */
-.load-status { max-width: 400px; margin: 20vh auto 0; padding: 24px; display: flex; flex-direction: column; gap: 16px; color: var(--sub); font-size: 14px; }
-.load-status strong { font-size: 24px; color: var(--ink); }
+/* 悬浮加载层，后台刷新使用非阻挡的顶部浮条。 */
+.load-status { position: fixed; inset: 0; z-index: 35; display: grid; place-items: center; padding: 20px; background: var(--scrim); outline: none; touch-action: none; }
+.load-card { width: min(100%, 360px); padding: 20px; display: flex; flex-direction: column; gap: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; color: var(--ink); font-size: 14px; box-shadow: 0 4px 16px var(--shadow); }
+#load-status:not(.compact):not([hidden]) ~ #app :is([data-form="auth"], .saved-write-error) { visibility: hidden; }
 .load-status small { font-size: 12px; color: var(--muted); }
 .load-status progress { appearance: none; -webkit-appearance: none; width: 100%; height: 4px; border: 0; border-radius: 4px; background: var(--line); accent-color: var(--up); }
 .load-status progress::-webkit-progress-bar { background: var(--line); border-radius: 4px; }
 .load-status progress::-webkit-progress-value { background: var(--up); border-radius: 4px; }
 .load-status progress::-moz-progress-bar { background: var(--up); border-radius: 4px; }
-.load-status.compact { position: fixed; z-index: 24; top: max(8px, env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); width: calc(100% - 32px); max-width: 448px; margin: 0; padding: 12px 16px; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 16px var(--shadow); }
-.load-status.compact strong, .load-status.compact small { display: none; }
+.load-status progress:indeterminate { background: linear-gradient(var(--up), var(--up)) 0 0 / 32% 100% no-repeat var(--line); animation: load-slide 1.25s ease-in-out infinite alternate; }
+.load-status progress:indeterminate::-webkit-progress-bar { background: transparent; }
+.load-status progress:indeterminate::-moz-progress-bar { background: transparent; }
+@keyframes load-slide { to { background-position: 100% 0; } }
+.load-status.compact { inset: max(8px, env(safe-area-inset-top, 0px)) 16px auto; z-index: 24; padding: 0; background: transparent; pointer-events: none; touch-action: auto; }
+.load-status.compact .load-card { width: min(100%, 448px); padding: 12px 16px; gap: 8px; border-radius: 12px; }
+.load-status.compact small { display: none; }
+.load-status.compact button { pointer-events: auto; }
 #load-retry { align-self: start; min-height: 44px; }
