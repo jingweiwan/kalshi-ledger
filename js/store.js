@@ -1,7 +1,7 @@
 // 数据存取：Supabase（正式）或内存（示例模式），两者接口一样。
-import { SUPABASE_URL, SUPABASE_ANON_KEY, PUBLIC_URL, VIA_PROXY } from './config.js?v=mwvwfd2c';
-import { sampleData, SAMPLE_OWNER_ID, SAMPLE_PARTNER_ID } from './sample.js?v=mwvwfd2c';
-import { compute } from './ledger.js?v=mwvwfd2c';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, PUBLIC_URL, VIA_PROXY } from './config.js?v=mx2mh2q0';
+import { sampleData, SAMPLE_OWNER_ID, SAMPLE_PARTNER_ID } from './sample.js?v=mx2mh2q0';
+import { compute } from './ledger.js?v=mx2mh2q0';
 
 export function createStore() {
   const wantsDemo = new URLSearchParams(location.search).has('demo');
